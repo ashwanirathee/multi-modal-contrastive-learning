@@ -140,6 +140,14 @@ The project generates multiple types of visualizations:
 - umap-learn
 - seaborn
 - tqdm
+- tensorboard
+- scikit-image
+- gTTS
+- librosa
+- soundfile
+- trimesh
+- scipy
+- open3d
 
 ## License
 
