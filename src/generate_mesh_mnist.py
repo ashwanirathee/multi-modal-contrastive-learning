@@ -1,8 +1,9 @@
 import argparse
+import random
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import binary_dilation
+from scipy import ndimage as ndi
 
 import torch
 from torch.utils.data import ConcatDataset
@@ -12,10 +13,12 @@ import trimesh
 from trimesh.voxel import ops as voxel_ops
 
 
-def load_mnist_and_compute_means(mnist_root: Path, split: str):
+def load_mnist_grouped_by_digit(mnist_root: Path, split: str):
     """
-    Load MNIST (train / test / both) and compute the mean image per digit (0-9).
-    Returns a dict: digit -> (H, W) float32 array in [0, 1].
+    Load MNIST (train / test / both) and group images by digit.
+    Returns:
+        images_by_digit: dict[digit] -> list of (H, W) float32 arrays in [0, 1]
+        mean_images: dict[digit] -> mean image (H, W) float32
     """
     transform = transforms.ToTensor()
 
@@ -54,41 +57,105 @@ def load_mnist_and_compute_means(mnist_root: Path, split: str):
 
     mean_images = {}
     for d in range(10):
-        stack = np.stack(images_by_digit[d], axis=0)  # (N_d, 28, 28)
-        mean_img = stack.mean(axis=0).astype(np.float32)  # (28, 28)
+        stack = np.stack(images_by_digit[d], axis=0)  # (N_d, H, W)
+        mean_img = stack.mean(axis=0).astype(np.float32)
         mean_images[d] = mean_img
 
-    return mean_images
+    return images_by_digit, mean_images
 
 
 def image_to_voxel_matrix(
-    mean_image: np.ndarray,
+    image: np.ndarray,
     threshold: float = 0.25,
     depth: int = 8,
     dilation_iters: int = 1,
+    out_height: int = 32,
+    out_width: int = 32,
 ) -> np.ndarray:
     """
-    Convert a 2D mean image (28x28) into a 3D occupancy matrix (H, W, D) of bools.
+    Convert a 2D MNIST image into a 3D occupancy matrix (H, W, D) of bools.
 
     Steps:
     - Threshold to get a binary mask
     - Optional binary dilation to thicken strokes
-    - Repeat along z-axis to extrude into a volume
+    - Resize mask to (out_height, out_width)
+    - Extrude along z-axis (depth)
     """
-    if mean_image.ndim != 2:
-        raise ValueError(f"Expected 2D mean image, got shape {mean_image.shape}")
+    if image.ndim != 2:
+        raise ValueError(f"Expected 2D image, got shape {image.shape}")
 
     # Threshold in [0, 1]
-    mask = mean_image > threshold
+    mask = image > threshold
 
+    # Thicken strokes slightly (without going crazy to preserve holes)
     if dilation_iters > 0:
-        mask = binary_dilation(mask, iterations=dilation_iters)
+        mask = ndi.binary_dilation(mask, iterations=dilation_iters)
 
-    # Extrude into 3D
-    voxel_matrix = np.repeat(mask[:, :, None], depth, axis=2)  # (H, W, depth)
+    # Resize to target resolution (H, W)
+    h, w = mask.shape
+    if out_height is not None and out_width is not None:
+        scale_h = out_height / float(h)
+        scale_w = out_width / float(w)
+        if scale_h != 1.0 or scale_w != 1.0:
+            mask_resized = ndi.zoom(
+                mask.astype(np.float32),
+                zoom=(scale_h, scale_w),
+                order=1,
+            )
+            mask = mask_resized > 0.5
+
+    # Extrude into 3D (H, W, depth)
+    voxel_matrix = np.repeat(mask[:, :, None], depth, axis=2)
     voxel_matrix = voxel_matrix.astype(bool)
 
     return voxel_matrix
+
+
+def augment_voxel_matrix(
+    voxel_matrix: np.ndarray,
+    max_xy_shift: int = 2,
+    enable_rotation: bool = True,
+) -> np.ndarray:
+    """
+    Apply simple stochastic augmentations in voxel space:
+    - random thickness via dilation / erosion
+    - random XY translation (roll)
+    - optional small in-plane rotation around z-axis
+    """
+    vox = voxel_matrix.copy()
+
+    # Thickness variation (dilation / erosion)
+    if np.random.rand() < 0.6:
+        iters = np.random.randint(1, 3)
+        vox = ndi.binary_dilation(vox, iterations=iters)
+    if np.random.rand() < 0.3:
+        vox = ndi.binary_erosion(vox, iterations=1)
+
+    # Random XY shifts (small roll)
+    if max_xy_shift > 0:
+        shift_x = np.random.randint(-max_xy_shift, max_xy_shift + 1)
+        shift_y = np.random.randint(-max_xy_shift, max_xy_shift + 1)
+        vox = np.roll(vox, shift_x, axis=0)
+        vox = np.roll(vox, shift_y, axis=1)
+
+    # Optional in-plane rotation (around z-axis)
+    if enable_rotation and np.random.rand() < 0.5:
+        angle = np.random.uniform(-15.0, 15.0)  # degrees
+        h, w, d = vox.shape
+        rotated_slices = []
+        for z in range(d):
+            slice_img = vox[:, :, z].astype(np.float32)
+            rotated = ndi.rotate(
+                slice_img,
+                angle=angle,
+                reshape=False,
+                order=1,
+                mode="nearest",
+            )
+            rotated_slices.append(rotated > 0.5)
+        vox = np.stack(rotated_slices, axis=2)
+
+    return vox
 
 
 def voxel_matrix_to_mesh(matrix: np.ndarray, pitch: float = 1.0) -> trimesh.Trimesh:
@@ -115,7 +182,9 @@ def voxel_matrix_to_mesh(matrix: np.ndarray, pitch: float = 1.0) -> trimesh.Trim
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate 3D mesh prototypes for MNIST digits using voxelization."
+        description=(
+            "Generate 3D mesh samples for MNIST digits using voxelization + simple augmentations."
+        )
     )
     parser.add_argument(
         "--mnist_root",
@@ -134,13 +203,13 @@ def main():
         type=str,
         choices=["train", "test", "train+test"],
         default="train+test",
-        help="Which MNIST split(s) to use when computing the mean digit images.",
+        help="Which MNIST split(s) to use when sampling images.",
     )
     parser.add_argument(
         "--threshold",
         type=float,
         default=0.25,
-        help="Intensity threshold on mean MNIST image to mark voxels as filled.",
+        help="Intensity threshold on MNIST images to mark voxels as filled.",
     )
     parser.add_argument(
         "--depth",
@@ -152,13 +221,42 @@ def main():
         "--dilation_iters",
         type=int,
         default=1,
-        help="Number of binary dilation iterations to thicken strokes.",
+        help="Number of binary dilation iterations to thicken strokes (2D).",
+    )
+    parser.add_argument(
+        "--out_height",
+        type=int,
+        default=32,
+        help="Output voxel grid height (H).",
+    )
+    parser.add_argument(
+        "--out_width",
+        type=int,
+        default=32,
+        help="Output voxel grid width (W).",
+    )
+    parser.add_argument(
+        "--num_samples_per_digit",
+        type=int,
+        default=50,
+        help="Number of random mesh samples to generate per digit.",
     )
     parser.add_argument(
         "--pitch",
         type=float,
         default=1.0,
         help="Voxel pitch (size of each voxel cube) passed to marching cubes.",
+    )
+    parser.add_argument(
+        "--max_xy_shift",
+        type=int,
+        default=2,
+        help="Maximum random voxel shift (in pixels) along x/y for augmentation.",
+    )
+    parser.add_argument(
+        "--no_rotation",
+        action="store_true",
+        help="Disable random in-plane rotations of voxel grids.",
     )
     parser.add_argument(
         "--filetype",
@@ -174,33 +272,58 @@ def main():
 
     print(f"Using MNIST root: {mnist_root.resolve()}")
     print(f"Saving meshes to: {out_root.resolve()}")
+    print(
+        f"Target voxel resolution: H={args.out_height}, W={args.out_width}, depth={args.depth}"
+    )
+    print(f"Generating {args.num_samples_per_digit} meshes per digit")
 
-    mean_images = load_mnist_and_compute_means(mnist_root, split=args.split)
+    images_by_digit, mean_images = load_mnist_grouped_by_digit(
+        mnist_root, split=args.split
+    )
+
+    enable_rotation = not args.no_rotation
 
     for digit in range(10):
-        print(f"Processing digit {digit}...")
+        print(f"\n=== Digit {digit} ===")
+        digit_images = images_by_digit[digit]
+        n_available = len(digit_images)
+        print(f"  Available MNIST images for digit {digit}: {n_available}")
 
-        mean_img = mean_images[digit]  # (28, 28)
-        voxel_matrix = image_to_voxel_matrix(
-            mean_img,
-            threshold=args.threshold,
-            depth=args.depth,
-            dilation_iters=args.dilation_iters,
-        )
-
-        mesh = voxel_matrix_to_mesh(voxel_matrix, pitch=args.pitch)
-
-        mesh_path = out_root / f"digit_{digit}.{args.filetype}"
-        mesh.export(str(mesh_path))
-
-        # Save the mean image as a numpy array for debugging / visualization
+        # Save mean image once for reference / debugging
+        mean_img = mean_images[digit]
         mean_img_path = out_root / f"digit_{digit}_mean_image.npy"
         np.save(mean_img_path, mean_img)
-
-        print(f"  Saved mesh to {mesh_path.name}")
         print(f"  Saved mean image to {mean_img_path.name}")
 
-    print("Done. Mesh dataset ready.")
+        for sample_idx in range(args.num_samples_per_digit):
+            # Sample a random MNIST instance for this digit
+            base_img = random.choice(digit_images)  # (H, W) in [0, 1]
+
+            # 2D → 3D voxel grid
+            voxel_matrix = image_to_voxel_matrix(
+                base_img,
+                threshold=args.threshold,
+                depth=args.depth,
+                dilation_iters=args.dilation_iters,
+                out_height=args.out_height,
+                out_width=args.out_width,
+            )
+
+            # Apply simple voxel augmentations
+            voxel_matrix = augment_voxel_matrix(
+                voxel_matrix,
+                max_xy_shift=args.max_xy_shift,
+                enable_rotation=enable_rotation,
+            )
+
+            # Convert to mesh
+            mesh = voxel_matrix_to_mesh(voxel_matrix, pitch=args.pitch)
+
+            mesh_path = out_root / f"digit_{digit}_{sample_idx:03d}.{args.filetype}"
+            mesh.export(str(mesh_path))
+            print(f"  Saved mesh sample {sample_idx:03d} to {mesh_path.name}")
+
+    print("\nDone. Mesh dataset with augmentations is ready.")
 
 
 if __name__ == "__main__":

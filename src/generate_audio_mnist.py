@@ -25,30 +25,83 @@ def synthesize_with_gtts(text: str, tmp_mp3: Path, sample_rate: int) -> np.ndarr
     Use gTTS to synthesize `text` to an MP3, then load it as a mono waveform
     with librosa at the desired sample rate.
     """
-    # gTTS writes to MP3
     tts = gTTS(text=text, lang="en")
     tts.save(str(tmp_mp3))
 
-    # librosa loads and resamples to `sample_rate`, mono=True by default
+    # librosa loads and resamples to sample_rate
     audio, _ = librosa.load(str(tmp_mp3), sr=sample_rate, mono=True)
-    return audio
+    return audio.astype(np.float32)
+
+
+def safe_time_stretch(audio: np.ndarray, rate: float) -> np.ndarray:
+    """
+    Wrap librosa time stretch safely since API changed.
+    """
+    try:
+        # New API requires keywords
+        return librosa.effects.time_stretch(y=audio, rate=rate)
+    except TypeError:
+        # Old API fallback
+        return librosa.effects.time_stretch(audio, rate)
+
+
+def augment_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+    """
+    Apply stochastic augmentations:
+    - random gain
+    - random pitch shift
+    - random time stretch
+    - random noise
+    """
+    aug = audio.astype(np.float32)
+
+    # Random gain
+    gain = np.random.uniform(0.8, 1.2)
+    aug *= gain
+
+    # Random pitch shift
+    if np.random.rand() < 0.5:
+        steps = np.random.uniform(-2.0, 2.0)
+        try:
+            aug = librosa.effects.pitch_shift(y=aug, sr=sample_rate, n_steps=steps)
+        except TypeError:
+            aug = librosa.effects.pitch_shift(aug, sample_rate, steps)
+
+    # Random time stretch
+    if np.random.rand() < 0.5:
+        rate = np.random.uniform(0.9, 1.1)
+        aug = safe_time_stretch(aug, rate)
+
+    # Random noise
+    if np.random.rand() < 0.5:
+        noise_amp = 0.005 * np.random.uniform()
+        noise = noise_amp * np.random.randn(len(aug)).astype(np.float32)
+        aug = aug + noise
+
+    return aug.astype(np.float32)
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate simple MNIST digit audio dataset using gTTS."
+        description="Generate MNIST digit audio dataset with augmentations using gTTS."
     )
     parser.add_argument(
         "--out_root",
         type=str,
         default="../data/audio_mnist",
-        help="Output directory for audio files (relative to src/).",
+        help="Output directory for audio files.",
     )
     parser.add_argument(
         "--sample_rate",
         type=int,
         default=16000,
         help="Target sampling rate for output WAV files.",
+    )
+    parser.add_argument(
+        "--num_samples_per_digit",
+        type=int,
+        default=50,
+        help="Number of augmented audio samples to generate per digit.",
     )
     parser.add_argument(
         "--save_mel",
@@ -64,54 +117,59 @@ def main():
     tmp_dir.mkdir(exist_ok=True)
 
     metadata_path = out_root / "metadata.tsv"
-    metadata_lines = ["digit\ttext\tfilename\n"]
+    metadata_lines = ["digit\ttext\tfilename\tsample_idx\n"]
 
     print(f"Saving audio files to: {out_root.resolve()}")
+    print(f"Generating {args.num_samples_per_digit} samples per digit")
 
     for digit, word in DIGIT_TO_WORD.items():
-        text = word  # you can change this to e.g. f"digit {word}" if you prefer
-        print(f"Generating audio for digit {digit} ('{text}')")
+        text = word
+        print(f"\n[Digit {digit}] Base synthesis for '{text}'")
 
         tmp_mp3 = tmp_dir / f"digit_{digit}.mp3"
-        audio = synthesize_with_gtts(text, tmp_mp3, sample_rate=args.sample_rate)
+        base_audio = synthesize_with_gtts(text, tmp_mp3, args.sample_rate)
 
-        # Normalize amplitude to avoid clipping but keep full dynamic range
-        max_amp = np.max(np.abs(audio))
-        if max_amp > 0:
-            audio = audio / max_amp * 0.95
+        for sample_idx in range(args.num_samples_per_digit):
+            audio = augment_audio(base_audio.copy(), args.sample_rate)
 
-        wav_name = f"digit_{digit}_{word}.wav"
-        wav_path = out_root / wav_name
+            # Normalize audio to avoid clipping
+            max_amp = np.max(np.abs(audio))
+            if max_amp > 0:
+                audio = audio / max_amp * 0.95
 
-        # Save waveform with soundfile
-        sf.write(str(wav_path), audio, args.sample_rate)
-        metadata_lines.append(f"{digit}\t{text}\t{wav_name}\n")
+            wav_name = f"digit_{digit}_{word}_{sample_idx:03d}.wav"
+            wav_path = out_root / wav_name
 
-        # Optional: save log-mel spectrogram for convenience
-        if args.save_mel:
-            mel = librosa.feature.melspectrogram(
-                y=audio,
-                sr=args.sample_rate,
-                n_mels=64,
-                fmax=args.sample_rate // 2,
+            sf.write(str(wav_path), audio, args.sample_rate)
+
+            metadata_lines.append(
+                f"{digit}\t{text}\t{wav_name}\t{sample_idx}\n"
             )
-            mel_db = librosa.power_to_db(mel, ref=np.max)
-            mel_path = out_root / f"digit_{digit}_{word}_mel.npy"
-            np.save(mel_path, mel_db)
 
-    # Write metadata file
+            # Optional: mel spectrogram
+            if args.save_mel:
+                mel = librosa.feature.melspectrogram(
+                    y=audio,
+                    sr=args.sample_rate,
+                    n_mels=64,
+                    fmax=args.sample_rate // 2,
+                )
+                mel_db = librosa.power_to_db(mel, ref=np.max)
+                mel_path = out_root / f"digit_{digit}_{word}_{sample_idx:03d}_mel.npy"
+                np.save(mel_path, mel_db)
+
+    # Write metadata
     metadata_path.write_text("".join(metadata_lines), encoding="utf-8")
 
-    # Clean up temp mp3 files
-    for mp3_file in tmp_dir.glob("*.mp3"):
-        mp3_file.unlink()
+    # Cleanup
+    for p in tmp_dir.glob("*.mp3"):
+        p.unlink()
     try:
         tmp_dir.rmdir()
     except OSError:
-        # Directory not empty (e.g., someone wrote other files) – ignore
         pass
 
-    print("Done. Audio dataset ready.")
+    print("\nDone. Audio dataset with augmentations is ready.")
 
 
 if __name__ == "__main__":
