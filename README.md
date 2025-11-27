@@ -78,6 +78,39 @@ This generates:
 - Layer-wise statistics
 - All saved to `visualizations/parameters/`
 
+## Multimodal Data Generation (Audio + 3D Mesh)
+
+In addition to image–text contrastive learning, this project supports *multimodal extensions* by generating:
+
+- **Audio MNIST** — spoken digit recordings with augmentations  
+- **3D Mesh MNIST** — voxelized + meshed digit shapes with geometric augmentations  
+
+Both datasets align with MNIST digits (0–9) and are intended for learning a *shared multimodal embedding space*.
+
+---
+
+### 4. Generate Audio MNIST Dataset (gTTS + augmentations)
+
+The script synthesizes spoken digits using **gTTS**, then applies augmentations to produce many unique samples per digit.
+
+### Run:
+
+```bash
+cd src
+python generate_audio_mnist.py
+```
+
+### 5. Generate 3D Mesh MNIST Dataset (Voxel + Marching Cubes)
+
+This script converts MNIST digit images into 3D voxel grids, applies random geometric augmentations, and extracts watertight meshes using marching cubes.
+
+### Run:
+
+```bash
+cd src
+python generate_mesh_mnist.py
+```
+
 ## Model Architecture
 
 ### Image Encoder
@@ -140,6 +173,14 @@ The project generates multiple types of visualizations:
 - umap-learn
 - seaborn
 - tqdm
+- tensorboard
+- scikit-image
+- gTTS
+- librosa
+- soundfile
+- trimesh
+- scipy
+- open3d
 
 ## License
 
