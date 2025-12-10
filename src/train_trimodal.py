@@ -1,0 +1,165 @@
+# train_trimodal.py
+import os
+import numpy as np
+from tqdm import tqdm
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.utils.data import DataLoader
+from torchvision import transforms
+
+from model import TriModalContrastiveModel
+from datasets_pc import MNISTPointCloudDataset
+
+
+def train_epoch(model, train_loader, optimizer, device, epoch):
+    model.train()
+    total_loss = 0.0
+    progress_bar = tqdm(train_loader, desc=f"Epoch {epoch}")
+
+    for images, point_clouds, labels in progress_bar:
+        images = images.to(device)               # [B, 1, 28, 28]
+        point_clouds = point_clouds.to(device)   # [B, N, 6]
+        labels = labels.to(device)               # [B]
+
+        optimizer.zero_grad()
+        z_img, z_txt, z_pc = model(images, labels, point_clouds)
+        loss = model.contrastive_loss(z_img, z_txt, z_pc)
+        loss.backward()
+        optimizer.step()
+
+        total_loss += loss.item()
+        progress_bar.set_postfix({"loss": loss.item()})
+
+    return total_loss / len(train_loader)
+
+
+def extract_embeddings(model, data_loader, device):
+    model.eval()
+    all_img, all_txt, all_pc, all_labels = [], [], [], []
+
+    with torch.no_grad():
+        for images, point_clouds, labels in tqdm(data_loader, desc="Extracting embeddings"):
+            images = images.to(device)
+            point_clouds = point_clouds.to(device)
+            labels = labels.to(device)
+
+            z_img, z_txt, z_pc = model(images, labels, point_clouds)
+
+            all_img.append(z_img.cpu().numpy())
+            all_txt.append(z_txt.cpu().numpy())
+            all_pc.append(z_pc.cpu().numpy())
+            all_labels.append(labels.cpu().numpy())
+
+    return (
+        np.vstack(all_img),
+        np.vstack(all_txt),
+        np.vstack(all_pc),
+        np.concatenate(all_labels),
+    )
+
+
+def main():
+    # Hyperparameters
+    batch_size = 256
+    embedding_dim = 128
+    learning_rate = 1e-3
+    num_epochs = 20
+    temperature = 0.07
+
+    # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # print(f"Using device: {device}")
+
+    if torch.backends.mps.is_available() and torch.backends.mps.is_built():
+        device = torch.device("mps")
+    elif torch.cuda.is_available():
+        device = torch.device("cuda")
+    else:
+        device = torch.device("cpu")
+
+    print(f"Using device: {device}")
+
+    # Image transforms
+    transform = transforms.Compose([
+        transforms.ToTensor(),
+        transforms.Normalize((0.1307,), (0.3081,)),
+    ])
+
+    # Datasets
+    train_dataset = MNISTPointCloudDataset(
+        mnist_root="../data",
+        split="train",
+        h5_path="train.h5",
+        max_points=2048,
+        image_transform=transform,
+    )
+
+    test_dataset = MNISTPointCloudDataset(
+        mnist_root="../data",
+        split="test",
+        h5_path="test.h5",
+        max_points=2048,
+        image_transform=transform,
+    )
+
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=2,
+        pin_memory=True,
+    )
+
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=2,
+        pin_memory=True,
+    )
+
+    # Model
+    model = TriModalContrastiveModel(
+        embedding_dim=embedding_dim,
+        temperature=temperature,
+    ).to(device)
+
+    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+
+    # Train
+    print(f"\nStarting tri-modal training for {num_epochs} epochs...\n")
+    for epoch in range(1, num_epochs + 1):
+        avg_loss = train_epoch(model, train_loader, optimizer, device, epoch)
+        print(f"Epoch {epoch}/{num_epochs} - Average Loss: {avg_loss:.4f}")
+
+    # Save model
+    os.makedirs("../models", exist_ok=True)
+    ckpt_path = "../models/trimodal_contrastive_model.pth"
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "embedding_dim": embedding_dim,
+            "temperature": temperature,
+        },
+        ckpt_path,
+    )
+    print(f"\nModel saved to {ckpt_path}")
+
+    # Extract embeddings
+    print("\nExtracting embeddings from test set...")
+    img_emb, txt_emb, pc_emb, labels = extract_embeddings(model, test_loader, device)
+
+    np.savez(
+        "../models/trimodal_embeddings.npz",
+        image_embeddings=img_emb,
+        text_embeddings=txt_emb,
+        point_embeddings=pc_emb,
+        labels=labels,
+    )
+    print("Embeddings saved to ../models/trimodal_embeddings.npz")
+    print("\nTri-modal training complete!")
+
+
+if __name__ == "__main__":
+    main()
