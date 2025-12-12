@@ -1,7 +1,7 @@
 #### TMCL: TRI MODAL CONTRASTIVE LEARNING ON MNIST
 Title: TMCL: TRI MODAL CONTRASTIVE LEARNING ON MNIST for modalities text, image, and 3d image
 
-##### Dataset Used
+#### Dataset Used
 -  We use the MNIST handwritten digit dataset for both training and evaluation, following the standard setup introduced by LeCun et al. 1998. This dataset provides us with text labels and corresponding image data.
 - For 3D point cloud of the digits, we utilize the methodology for 2D to 3D lifting provided by Su et al. 2024.
 
@@ -12,6 +12,43 @@ Title: TMCL: TRI MODAL CONTRASTIVE LEARNING ON MNIST for modalities text, image,
 
 #### Background
 We want to align the data from different modalities in the same feature space for downstream tasks. This aligns these concepts in same embedding space and we can calculate similarity between similar concepts in different modalities.
+
+#### Quick Start
+
+Step 1
+```
+git clone https://github.com/ashwanirathee/contrastive-mnist.git
+cd constrastive-mnist
+```
+
+Step 2: Dataset Generation
+```
+python -m venv .venv
+source .venv/bin/activate
+pip install torch torchvision h5py numpy tqdm sklearn umap-learn seaborn matplotlib onnx
+
+python src/dataset_creation_3D.py
+```
+
+Step 3: Hyperparameter sweep
+```
+python src/parameter_sweep.py
+```
+
+Step 4: Training
+```
+python src/train.py
+```
+
+Step 5: Evaluation
+```
+python src/evaluation.py
+```
+
+Step 6: Visualize Features
+```
+python src/visualize_features.py
+```
 
 #### Network Backbone and Training Pipeline
 The tri-modal backbone couples three lightweight encoders—a CNN stack for 28×28 images, a masked-average text encoder built on 64-d token embeddings, and a PointNet-style MLP for 3D point clouds—each producing L2-normalized feature vectors of shared dimensionality. During training, batches from MNISTDataset (with point clouds limited to 2,048 points and normalized MNIST images) flow through the encoders, and the model optimizes a symmetric InfoNCE loss over every pair of modalities (image↔text, image↔point cloud, text↔point cloud). The train.py loop runs Adam with dropout, temperature scaling, and weight decay, tracks validation loss every epoch to retain the best checkpoint, and finally extracts embeddings from the held-out test split for downstream use
@@ -29,7 +66,7 @@ identifying good configs based on validation loss.
 - Embedding Dim: 64
 - Dropout: 0.25(within the image encoder)
 
-## Results
+#### Results
 
 We evaluate the results mainly by analysing the zero shot top-k classification results for image-text and pointcloud-text pairs.
 

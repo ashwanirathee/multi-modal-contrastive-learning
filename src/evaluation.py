@@ -1,4 +1,3 @@
-# eval_zero_shot.py
 import argparse
 from typing import Iterable, Sequence
 
