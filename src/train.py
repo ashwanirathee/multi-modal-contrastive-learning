@@ -84,15 +84,13 @@ def extract_embeddings(model, data_loader, device):
 
 def main():
     # Hyperparameters
-    batch_size = 256
-    embedding_dim = 128
-    learning_rate = 1e-3
-    num_epochs = 5
-    temperature = 0.07
-    
-
-    # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    # print(f"Using device: {device}")
+    batch_size = 128
+    embedding_dim = 64
+    learning_rate = 1e-4
+    num_epochs = 20
+    temperature = 0.05
+    dropout = 0.25
+    weight_decay = 0.0001
 
     if torch.backends.mps.is_available() and torch.backends.mps.is_built():
         device = torch.device("mps")
@@ -152,7 +150,7 @@ def main():
 
     test_loader = DataLoader(
         test_dataset,
-        batch_size=batch_size,
+        batch_size=batch_size,  
         shuffle=False,
         num_workers=2,
         pin_memory=True,
@@ -162,12 +160,13 @@ def main():
     model = TriModalContrastiveModel(
         embedding_dim=embedding_dim,
         temperature=temperature,
+        dropout=dropout,
     ).to(device)
 
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+    optimizer = optim.Adam(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
 
     os.makedirs("models", exist_ok=True)
-    ckpt_path = "models/trimodal_contrastive_model.pth"
+    ckpt_path = "models/contrastive_model.pth"
 
     best_val_loss = float("inf")
 
@@ -177,7 +176,7 @@ def main():
         train_loss = train_epoch(model, train_loader, optimizer, device, epoch)
         val_loss = evaluate_epoch(model, valid_loader, device, epoch)
         print(
-            f"Epoch {epoch}/{num_epochs} - Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f}"
+            f"Epoch {epoch}/{num_epochs} - Train Loss: {train_loss:.4f}"
         )
 
         if val_loss < best_val_loss:
@@ -201,15 +200,25 @@ def main():
     img_emb, txt_emb, pc_emb, labels = extract_embeddings(model, test_loader, device)
 
     np.savez(
-        "models/trimodal_embeddings.npz",
+        "models/embeddings.npz",
         image_embeddings=img_emb,
         text_embeddings=txt_emb,
         point_embeddings=pc_emb,
         labels=labels,
     )
-    print("Embeddings saved to ../models/trimodal_embeddings.npz")
+    print("Embeddings saved to models/embeddings.npz")
     print("\nTri-modal training complete!")
 
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "embedding_dim": embedding_dim,
+            "temperature": temperature,
+            "best_val_loss": best_val_loss,
+            "epoch": num_epochs,
+        },
+        ckpt_path,
+    )
 
 if __name__ == "__main__":
     main()

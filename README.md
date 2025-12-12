@@ -1,187 +1,90 @@
-# Contrastive Learning for MNIST
+#### TMCL: TRI MODAL CONTRASTIVE LEARNING ON MNIST
+Title: TMCL: TRI MODAL CONTRASTIVE LEARNING ON MNIST for modalities text, image, and 3d image
 
-A contrastive learning implementation that learns joint embeddings for MNIST images and their corresponding text labels (digit names).
+##### Dataset Used
+-  We use the MNIST handwritten digit dataset for both training and evaluation, following the standard setup introduced by LeCun et al. 1998. This dataset provides us with text labels and corresponding image data.
+- For 3D point cloud of the digits, we utilize the methodology for 2D to 3D lifting provided by Su et al. 2024.
 
-## Overview
+#### Group Members and Task Distribution
+- Chiranjeevi Hegde: Baseline Results, Report Writing, Demo
+- Ashwani Rathee: Methodology, Evaluation
+- Akhilesh Thite: Dataset Finalization, Hyperparameter sweep, Presentation
 
-This project implements a contrastive learning framework that:
-- Encodes MNIST images using a CNN
-- Encodes digit labels (0-9) using an embedding layer
-- Learns to align image and text representations in a shared embedding space
-- Uses NT-Xent (Normalized Temperature-scaled Cross Entropy) loss
+#### Background
+We want to align the data from different modalities in the same feature space for downstream tasks. This aligns these concepts in same embedding space and we can calculate similarity between similar concepts in different modalities.
 
-## Project Structure
+#### Network Backbone and Training Pipeline
+The tri-modal backbone couples three lightweight encoders—a CNN stack for 28×28 images, a masked-average text encoder built on 64-d token embeddings, and a PointNet-style MLP for 3D point clouds—each producing L2-normalized feature vectors of shared dimensionality. During training, batches from MNISTDataset (with point clouds limited to 2,048 points and normalized MNIST images) flow through the encoders, and the model optimizes a symmetric InfoNCE loss over every pair of modalities (image↔text, image↔point cloud, text↔point cloud). The train.py loop runs Adam with dropout, temperature scaling, and weight decay, tracks validation loss every epoch to retain the best checkpoint, and finally extracts embeddings from the held-out test split for downstream use
 
-```
-contrastive-mnist/
-├── src/
-│   ├── model.py                  # Model architecture
-│   ├── train.py                  # Training script
-│   ├── visualize_features.py     # Feature space visualization
-│   └── visualize_parameters.py   # Parameter visualization
-├── data/                         # MNIST dataset (auto-downloaded)
-├── models/                       # Saved models and embeddings
-├── visualizations/               # Generated visualizations
-└── requirements.txt              # Dependencies
-```
+We are doing training from scratch
 
-## Installation
+#### Hyperparameters
+We did parameter sweep to identify these parameters
+by training on the training set for 3 epochs and
+identifying good configs based on validation loss.
 
-```bash
-# Install dependencies
-pip install -r requirements.txt
-```
+- Batch Size: 128
+- Learning Rate: 0.0001
+- Temperature: 0.05
+- Embedding Dim: 64
+- Dropout: 0.25(within the image encoder)
 
-## Usage
+## Results
 
-### 1. Train the Model
+We evaluate the results mainly by analysing the zero shot top-k classification results for image-text and pointcloud-text pairs.
 
-```bash
-cd src
-python train.py
-```
+| Methodology             | Modality            | Top-1 | Top-3 | Top-5 |
+|-------------------------|---------------------|:-----:|:-----:|:-----:|
+| Baseline: OpenShape     | Image - Text        | 61.5  | 78.27 | 90.28 |
+|                         | Point Cloud - Text  | 23.9  | 46.4  | 66.4  |
+| Ours | Image - Text        | 96.00 | 99.80 | 99.90 |
+|                         | Point Cloud - Text  | 81.40 | 95.80 | 98.90 |
 
-This will:
-- Download MNIST dataset automatically
-- Train the contrastive model for 20 epochs
-- Save the trained model to `models/contrastive_model.pth`
-- Extract and save embeddings to `models/embeddings.npz`
 
-### 2. Visualize Feature Space
+#### References
 
-```bash
-cd src
-python visualize_features.py
-```
+- Y. LeCun, L. Bottou, Y. Bengio, and P. Haffner. Gradient-based learning applied to document recognition. Proceedings of the IEEE, november 1998
+- Hang Su, Subhransu Maji, Evangelos Kalogerakis, Erik Learned-Miller (2024). Dataset: 3D-MNIST. https://doi.org/10.57702/z4z5be0h
+- Minghua Liu, Ruoxi Shi, Kaiming Kuang, Yinhao Zhu, Xuanlin Li, Shizhong Han, Hong Cai, Fatih Porikli, Hao Su. OpenShape: Scaling Up 3D Shape Representation Towards Open-World Understanding. NeurIPS 2023
+- Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, Ilya Sutskever. Learning Transferable Visual Models From Natural Language Supervision. ICML 2021
 
-This generates visualizations using:
-- **t-SNE**: Non-linear dimensionality reduction
-- **UMAP**: Uniform Manifold Approximation and Projection
-- **PCA**: Linear dimensionality reduction
+#### Future Work
+Incorporate audio and video modality into the same embedding space to get a good understanding all the various modalities.
 
-Outputs:
-- Individual visualizations for image and text embeddings
-- Side-by-side comparison plots
-- All saved to `visualizations/`
+<!-- Trained Weights:
 
-### 3. Visualize Model Parameters
+    LoRa weights
+    BitFit weights
 
-```bash
-cd src
-python visualize_parameters.py
-```
+Stages of the study for 244c
 
-This generates:
-- Weight distribution histograms
-- Convolutional filter visualizations
-- Embedding weight heatmaps
-- Layer-wise statistics
-- All saved to `visualizations/parameters/`
+    Dataset finalization
+    Baseline Establishment with LLaVA-MED
+    Hyperparameter Testing
+    PEFT Technique like LoRA, BitFit Training
+    Technique Testing -->
 
-## Multimodal Data Generation (Audio + 3D Mesh)
+<!-- Quick Start
 
-In addition to image–text contrastive learning, this project supports *multimodal extensions* by generating:
+Due to GPU VRAM constraints, We used kaggle for the entire project and below are the steps to run the notebooks which hosts the whole source.
+Step 1: Git clone the source code
 
-- **Audio MNIST** — spoken digit recordings with augmentations  
-- **3D Mesh MNIST** — voxelized + meshed digit shapes with geometric augmentations  
+git clone https://github.com/ashwanirathee/peft-thyroid.git
 
-Both datasets align with MNIST digits (0–9) and are intended for learning a *shared multimodal embedding space*.
+Step 2: Make kaggle login and upload the notebook
 
----
+    Make a kaggle account and have a login
+    Open a new notebook, upload any of these notebooks, add the datasets linked above for training purposes.
+    and then use them like any usual Jupyter Notebook.
 
-### 4. Generate Audio MNIST Dataset (gTTS + augmentations)
+Step 3: For running testing notebooks
 
-The script synthesizes spoken digits using **gTTS**, then applies augmentations to produce many unique samples per digit.
+    You'll need the BitFit and LoRa trained weights which are made available above too.
+    Depending on the notebook, add the weights accordingingly. -->
 
-### Run:
+<!-- Results:
 
-```bash
-cd src
-python generate_audio_mnist.py
-```
+References:
 
-### 5. Generate 3D Mesh MNIST Dataset (Voxel + Marching Cubes)
-
-This script converts MNIST digit images into 3D voxel grids, applies random geometric augmentations, and extracts watertight meshes using marching cubes.
-
-### Run:
-
-```bash
-cd src
-python generate_mesh_mnist.py
-```
-
-## Model Architecture
-
-### Image Encoder
-- 3 Convolutional layers (32, 64, 128 filters)
-- Max pooling after each conv layer
-- 2 Fully connected layers
-- Output: 128-dimensional L2-normalized embedding
-
-### Text Encoder
-- Embedding layer (10 tokens for digits 0-9)
-- 2 Fully connected layers
-- Output: 128-dimensional L2-normalized embedding
-
-### Loss Function
-- NT-Xent (Normalized Temperature-scaled Cross Entropy)
-- Bidirectional contrastive loss (image-to-text and text-to-image)
-- Temperature parameter: 0.07
-
-## Hyperparameters
-
-- **Batch size**: 256
-- **Embedding dimension**: 128
-- **Learning rate**: 1e-3
-- **Epochs**: 20
-- **Temperature**: 0.07
-- **Optimizer**: Adam
-
-## Expected Results
-
-After training, you should see:
-- Clear clustering of digits in the embedding space
-- Alignment between image and text embeddings
-- Distinct separation between different digit classes
-- Smooth transitions between similar digits (e.g., 3 and 8)
-
-## Visualizations
-
-The project generates multiple types of visualizations:
-
-1. **Feature Space** (`visualizations/`):
-   - t-SNE plots showing 2D projections
-   - UMAP plots with neighborhood preservation
-   - PCA plots showing principal components
-   - Comparison plots for image vs text embeddings
-
-2. **Parameters** (`visualizations/parameters/`):
-   - Weight distributions for each layer
-   - Convolutional filter visualizations
-   - Embedding weight heatmaps
-   - Statistical summaries across layers
-
-## Requirements
-
-- Python 3.8+
-- PyTorch 2.0+
-- torchvision
-- numpy
-- matplotlib
-- scikit-learn
-- umap-learn
-- seaborn
-- tqdm
-- tensorboard
-- scikit-image
-- gTTS
-- librosa
-- soundfile
-- trimesh
-- scipy
-- open3d
-
-## License
-
-MIT
+    LLaVA-Med
+    MedTrinity-25M -->

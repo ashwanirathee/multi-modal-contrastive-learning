@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tri-Modal MNIST Contrastive Learning Demo</title>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.min.js"></script>
+  <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <style>
+      :root {
+        font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        color: #101828;
+        background-color: #f8fafc;
+      }
+
+      body {
+        margin: 0;
+        padding: 1rem;
+        display: flex;
+        justify-content: center;
+      }
+
+      main {
+        width: min(1200px, 100%);
+        background: #fff;
+        border-radius: 16px;
+        box-shadow: 0 10px 40px rgba(15, 23, 42, 0.1);
+        padding: 2rem 3rem 3rem;
+      }
+
+      h1 {
+        margin-top: 0;
+        font-size: clamp(1.8rem, 3vw, 2.4rem);
+      }
+
+      p {
+        color: #475467;
+        line-height: 1.6;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+        gap: 1.5rem;
+        margin: 1rem 0;
+      }
+
+      .card {
+        background: #fdfdfd;
+        border-radius: 5px;
+        padding: 1.25rem;
+        border: 1px solid #e4e7ec;
+        /* height: 100% */
+      }
+
+      canvas {
+        width: 224px;
+        height: 224px;
+        border-radius: 12px;
+        border: 2px dashed #94a3b8;
+        cursor: crosshair;
+        background: #0f172a;
+      }
+
+
+      textarea {
+        width: 100%;
+        min-height: 110px;
+        border-radius: 10px;
+        border: 1px solid #d0d5dd;
+        padding: 0.75rem 1rem;
+        font-size: 0.95rem;
+        resize: vertical;
+        box-sizing: border-box;
+      }
+
+      button {
+        background: #2563eb;
+        color: #fff;
+        border: none;
+        padding: 0.5rem;
+        border-radius: 10px;
+        font-size: 1rem;
+        cursor: pointer;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+        box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+      }
+
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        box-shadow: none;
+      }
+
+      button:not(:disabled):hover {
+        transform: translateY(-1px);
+      }
+
+      .results {
+        /* margin-top: 1.5rem; */
+        background: #eef2ff;
+        border-radius: 12px;
+        padding: 0.5rem;
+        border: 1px solid #c7d2fe;
+        color: #1e1b4b;
+      }
+
+      .results pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 0.9rem;
+      }
+
+      .status {
+        font-size: 0.95rem;
+        color: #475467;
+        margin-top: 0.5rem;
+      }
+
+      .legend {
+        font-size: 0.9rem;
+        color: #475467;
+        margin-top: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h2>Tri-Modal Contrastive Learning between Image, Text, and Point Cloud Modalities</h2>
+      <h3>CSE 244A Foundations of Deep Learning Final Project </h2>
+      <p>
+        Draw a digit from 0-9, describe it in natural language, and ONNX model measure how well your sketch matches the caption in a shared
+        embedding space. Cosine similarity used to quantify alignment between
+        your drawing and description.
+      </p>
+
+      <div class="grid">
+        <section class="card">
+          <h3>1. Sample point cloud</h3>
+
+          <div
+            id="point-preview"
+            style="margin-top: 0.75rem; height: 260px; border: 1px solid #334155; border-radius: 12px"
+          ></div>
+          <br>
+            <select id="point-select" style="width: 100%; padding: 0.5rem">
+            <option value="">Loading samples...</option>
+          </select>
+        </section>
+
+        <section class="card">
+          <h3>2. Sketch</h3>
+          <canvas id="digit-canvas" width="224" height="224"></canvas>
+          <button
+            id="clear-btn"
+            style="margin-top: 0.8rem; background: #e11d48; box-shadow: none"
+          >
+            Clear canvas
+          </button>
+        </section>
+
+        <section class="card">
+          <h3>3. Describe</h3>
+          <textarea id="caption-input">this is the digit seven</textarea>
+          <p class="legend">
+            The tokenizer matches the training vocab, so short descriptions like
+            "handwritten number three" or "maybe it shows digit 5" work well.
+          </p>
+        </section>
+
+        <section class="card">
+          <h3>4. Similarity results</h3>
+          <section class="results" id="results" style="display: none">
+            <p>
+              Image ↔ Text: <strong id="img-txt-score">0.00</strong><br />
+              Image ↔ Point: <strong id="img-pc-score">0.00</strong><br />
+              Text ↔ Point: <strong id="txt-pc-score">0.00</strong>
+            </p>
+            <pre id="embedding-preview"></pre>
+          </section>
+        </section>
+      </div>
+
+      <button id="run-btn" style="margin-top: 1rem">Run model</button>
+      <div class="status" id="status">Model is loading...</div>
+
+
+    </main>
+
+    <script>
+  const MODEL_PATH = "contrastive_model.onnx";
+  const POINT_JSON = "test-point-clouds.json";
+      const SEQ_LEN = 12;
+      const NUM_POINTS = 512; // smaller than training max, dynamic axis allows this
+      const POINT_DIM = 6;
+      const IMAGE_SIZE = 28;
+      const MEAN = 0.1307;
+      const STD = 0.3081;
+
+      const VOCAB = [
+        "[PAD]",
+        "[UNK]",
+        "this",
+        "is",
+        "a",
+        "picture",
+        "of",
+        "the",
+        "handwritten",
+        "digit",
+        "number",
+        "looks",
+        "like",
+        "maybe",
+        "it",
+        "shows",
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+      ];
+      const tokenToId = Object.fromEntries(VOCAB.map((tok, idx) => [tok, idx]));
+      const PAD_ID = tokenToId["[PAD]"];
+      const UNK_ID = tokenToId["[UNK]"];
+
+  const pointSelect = document.getElementById("point-select");
+  const pointPlotEl = document.getElementById("point-preview");
+  const canvas = document.getElementById("digit-canvas");
+      const ctx = canvas.getContext("2d");
+      let drawing = false;
+
+      const statusEl = document.getElementById("status");
+      const runBtn = document.getElementById("run-btn");
+      const clearBtn = document.getElementById("clear-btn");
+      const captionInput = document.getElementById("caption-input");
+      const resultsEl = document.getElementById("results");
+  const imgTxtScoreEl = document.getElementById("img-txt-score");
+  const imgPcScoreEl = document.getElementById("img-pc-score");
+  const txtPcScoreEl = document.getElementById("txt-pc-score");
+      const embedPreview = document.getElementById("embedding-preview");
+
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 18;
+      ctx.lineCap = "round";
+
+      const toCanvasCoords = (event) => {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: event.clientX - rect.left,
+          y: event.clientY - rect.top,
+        };
+      };
+
+      canvas.addEventListener("mousedown", (e) => {
+        drawing = true;
+        const { x, y } = toCanvasCoords(e);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+      });
+      canvas.addEventListener("mousemove", (e) => {
+        if (!drawing) return;
+        const { x, y } = toCanvasCoords(e);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      });
+      canvas.addEventListener("mouseup", () => {
+        drawing = false;
+      });
+      canvas.addEventListener("mouseleave", () => {
+        drawing = false;
+      });
+
+      clearBtn.addEventListener("click", () => {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      });
+
+  let session;
+  let pointCloudSamples = [];
+  let selectedPointCloud = null;
+      async function init() {
+        try {
+          statusEl.textContent = "Loading ONNX model...";
+          session = await ort.InferenceSession.create(MODEL_PATH, {
+            executionProviders: ["wasm"],
+          });
+          const resp = await fetch(POINT_JSON);
+          if (!resp.ok) throw new Error("Could not load point samples");
+          pointCloudSamples = await resp.json();
+          populatePointSelect();
+          statusEl.textContent =
+            "Model + point samples loaded. Pick a point cloud, sketch & describe, then run.";
+      function populatePointSelect() {
+        if (!Array.isArray(pointCloudSamples) || pointCloudSamples.length === 0) {
+          pointSelect.innerHTML = "<option value=''>No samples found</option>";
+          drawPointPreview(true);
+          return;
+        }
+        pointSelect.innerHTML = pointCloudSamples
+          .map((sample, idx) => {
+            return `<option value="${idx}">Sample ${idx} (digit ${sample.label})</option>`;
+          })
+          .join("");
+        pointSelect.value = "0";
+        selectedPointCloud = pointCloudSamples[0];
+        drawPointPreview();
+      }
+
+      pointSelect?.addEventListener("change", (e) => {
+        const idx = parseInt(e.target.value, 10);
+        selectedPointCloud = pointCloudSamples[idx];
+        drawPointPreview();
+      });
+
+      function drawPointPreview(empty = false) {
+        if (!pointPlotEl || typeof Plotly === "undefined") return;
+        let data = [];
+        let layoutOverrides = {};
+        if (!empty && selectedPointCloud && selectedPointCloud.coords?.length) {
+          const coords = selectedPointCloud.coords;
+          const xs = [];
+          const ys = [];
+          const zs = [];
+          const colors = [];
+          for (let i = 0; i < coords.length; i++) {
+            const [x, y, z, nx, ny, nz] = coords[i];
+            xs.push(x);
+            ys.push(y);
+            zs.push(z ?? 0);
+            colors.push(nz ?? 0.5);
+          }
+          data = [
+            {
+              type: "scatter3d",
+              mode: "markers",
+              x: xs,
+              y: ys,
+              z: zs,
+              marker: {
+                size: 2,
+                color: colors,
+                colorscale: "Viridis",
+                opacity: 0.85,
+              },
+            },
+          ];
+          layoutOverrides = {
+            annotations: [
+              {
+                text: `digit ${selectedPointCloud.label}`,
+                showarrow: false,
+                x: 0,
+                y: 0,
+                xref: "paper",
+                yref: "paper",
+                font: { color: "#e2e8f0", size: 12 },
+              },
+            ],
+          };
+        } else {
+          layoutOverrides = {
+            annotations: [
+              {
+                text: "No sample",
+                showarrow: false,
+                x: 0.5,
+                y: 0.5,
+                xref: "paper",
+                yref: "paper",
+                font: { color: "#94a3b8", size: 14 },
+              },
+            ],
+          };
+        }
+
+        Plotly.react(
+          pointPlotEl,
+          data,
+          {
+            margin: { l: 0, r: 0, b: 0, t: 0 },
+            paper_bgcolor: "#020617",
+            plot_bgcolor: "#020617",
+            scene: {
+              bgcolor: "#0f172a",
+              xaxis: { title: "X", showgrid: false, zeroline: false },
+              yaxis: { title: "Y", showgrid: false, zeroline: false },
+              zaxis: { title: "Z", showgrid: false, zeroline: false },
+            },
+            ...layoutOverrides,
+          },
+          { displayModeBar: false }
+        );
+      }
+
+        } catch (err) {
+          console.error(err);
+          statusEl.textContent = "Failed to load model: " + err.message;
+          runBtn.disabled = true;
+        }
+      }
+
+      function tokenize(text) {
+        const tokens = text
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, "")
+          .split(/\s+/)
+          .filter(Boolean);
+        const ids = tokens.map((tok) => tokenToId[tok] ?? UNK_ID);
+        if (ids.length < SEQ_LEN) {
+          ids.push(...Array(SEQ_LEN - ids.length).fill(PAD_ID));
+        }
+        return ids.slice(0, SEQ_LEN);
+      }
+
+      function preprocessCanvas() {
+        const tmpCanvas = document.createElement("canvas");
+        tmpCanvas.width = IMAGE_SIZE;
+        tmpCanvas.height = IMAGE_SIZE;
+        const tmpCtx = tmpCanvas.getContext("2d");
+        tmpCtx.drawImage(canvas, 0, 0, IMAGE_SIZE, IMAGE_SIZE);
+        const data = tmpCtx.getImageData(0, 0, IMAGE_SIZE, IMAGE_SIZE).data;
+        const tensor = new Float32Array(1 * 1 * IMAGE_SIZE * IMAGE_SIZE);
+        for (let i = 0; i < IMAGE_SIZE * IMAGE_SIZE; i++) {
+          const r = data[i * 4];
+          const value = r / 255; // grayscale since canvas draws white on black
+          tensor[i] = (value - MEAN) / STD;
+        }
+        return tensor;
+      }
+
+      function buildPointCloudTensor() {
+        const tensor = new Float32Array(NUM_POINTS * POINT_DIM);
+        if (!selectedPointCloud || !selectedPointCloud.coords) return tensor;
+        const coords = selectedPointCloud.coords;
+        for (let i = 0; i < NUM_POINTS; i++) {
+          const src = coords[i % coords.length];
+          for (let j = 0; j < POINT_DIM; j++) {
+            tensor[i * POINT_DIM + j] = src[j] ?? 0;
+          }
+        }
+        return tensor;
+      }
+
+      function cosineSimilarity(vecA, vecB) {
+        let dot = 0;
+        let normA = 0;
+        let normB = 0;
+        for (let i = 0; i < vecA.length; i++) {
+          const a = vecA[i];
+          const b = vecB[i];
+          dot += a * b;
+          normA += a * a;
+          normB += b * b;
+        }
+        return dot / (Math.sqrt(normA) * Math.sqrt(normB) + 1e-8);
+      }
+
+      async function runInference() {
+        if (!session) return;
+        runBtn.disabled = true;
+        statusEl.textContent = "Running inference...";
+        resultsEl.style.display = "none";
+        try {
+          const imageData = preprocessCanvas();
+          const textIds = tokenize(captionInput.value || "this is the digit zero");
+          const pointCloudData = buildPointCloudTensor();
+
+          const feeds = {
+            images: new ort.Tensor("float32", imageData, [1, 1, IMAGE_SIZE, IMAGE_SIZE]),
+            text_ids: new ort.Tensor(
+              "int64",
+              BigInt64Array.from(textIds.map((id) => BigInt(id))),
+              [1, SEQ_LEN]
+            ),
+            point_clouds: new ort.Tensor(
+              "float32",
+              pointCloudData,
+              [1, NUM_POINTS, POINT_DIM]
+            ),
+          };
+
+          const output = await session.run(feeds);
+          const imgEmbed = output.image_embeddings.data;
+          const txtEmbed = output.text_embeddings.data;
+          const pcEmbed = output.point_embeddings.data;
+          const imgTxtSim = cosineSimilarity(imgEmbed, txtEmbed);
+          const imgPcSim = cosineSimilarity(imgEmbed, pcEmbed);
+          const txtPcSim = cosineSimilarity(txtEmbed, pcEmbed);
+
+          imgTxtScoreEl.textContent = imgTxtSim.toFixed(4);
+          imgPcScoreEl.textContent = imgPcSim.toFixed(4);
+          txtPcScoreEl.textContent = txtPcSim.toFixed(4);
+          embedPreview.textContent = `Image embedding (first 8 dims):\n${Array.from(imgEmbed)
+            .slice(0, 8)
+            .map((v) => v.toFixed(3))
+            .join(", ")}\n\nText embedding (first 8 dims):\n${Array.from(txtEmbed)
+            .slice(0, 8)
+            .map((v) => v.toFixed(3))
+            .join(", ")}\n\nPoint embedding (first 8 dims):\n${Array.from(pcEmbed)
+            .slice(0, 8)
+            .map((v) => v.toFixed(3))
+            .join(", ")}`;
+          resultsEl.style.display = "block";
+          statusEl.textContent = "Done.";
+        } catch (err) {
+          console.error(err);
+          statusEl.textContent = "Inference failed: " + err.message;
+        } finally {
+          runBtn.disabled = false;
+        }
+      }
+
+      runBtn.addEventListener("click", runInference);
+      init();
+    </script>
+  </body>
+</html>

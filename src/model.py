@@ -4,17 +4,15 @@ import torch.nn as nn
 import torch.nn.functional as F
 from utils import PAD_ID, VOCAB
 
+# CNN-based encoder for MNIST images
 class ImageEncoder(nn.Module):
-    """CNN-based encoder for MNIST images"""
-    def __init__(self, embedding_dim=128):
+    def __init__(self, embedding_dim=128, dropout=0.25):
         super().__init__()
         self.conv1 = nn.Conv2d(1, 32, 3, padding=1)
         self.conv2 = nn.Conv2d(32, 64, 3, padding=1)
         self.conv3 = nn.Conv2d(64, 128, 3, padding=1)
         self.pool = nn.MaxPool2d(2, 2)
-        self.dropout = nn.Dropout(0.25)
-
-        # After 3 pooling layers: 28x28 -> 14x14 -> 7x7 -> 3x3
+        self.dropout = nn.Dropout(dropout)
         self.fc1 = nn.Linear(128 * 3 * 3, 256)
         self.fc2 = nn.Linear(256, embedding_dim)
 
@@ -82,9 +80,9 @@ class TriModalContrastiveModel(nn.Module):
     """
     Image–Text–PointCloud contrastive model.
     """
-    def __init__(self, embedding_dim=128, temperature=0.07):
+    def __init__(self, embedding_dim=128, temperature=0.07, dropout=0.25):
         super().__init__()
-        self.image_encoder = ImageEncoder(embedding_dim)
+        self.image_encoder = ImageEncoder(embedding_dim, dropout=dropout)
         self.text_encoder = TextEncoder(
             vocab_size=len(VOCAB),
             embedding_dim=embedding_dim,
