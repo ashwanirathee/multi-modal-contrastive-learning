@@ -1,5 +1,9 @@
 #### TMCL: TRI MODAL CONTRASTIVE LEARNING ON MNIST
-Title: TMCL: TRI MODAL CONTRASTIVE LEARNING ON MNIST for modalities text, image, and 3d image
+
+- Model Weight is in models/
+- Parameter sweep is in sweep_runs/results.json
+- Website and Code for Demo is in web/
+
 
 #### Dataset Used
 -  We use the MNIST handwritten digit dataset for both training and evaluation, following the standard setup introduced by LeCun et al. 1998. This dataset provides us with text labels and corresponding image data.
