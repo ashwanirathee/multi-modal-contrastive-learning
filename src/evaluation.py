@@ -5,7 +5,7 @@ from torch.utils.data import DataLoader
 from torchvision import transforms
 
 from model import TriModalContrastiveModel
-from datasets_pc import MNISTPointCloudDataset
+from datasets import MNISTDataset
 
 
 def zero_shot_topk(model, loader, device, z_txt_cls, mode="image", topk=(1, 3, 5)):
@@ -59,7 +59,7 @@ def main():
     print("Using device:", device)
 
     # ---------- 1) Load model checkpoint ----------
-    ckpt_path = "../models/trimodal_contrastive_model.pth"
+    ckpt_path = "models/trimodal_contrastive_model.pth"
     ckpt = torch.load(ckpt_path, map_location=device)
 
     embedding_dim = ckpt["embedding_dim"]

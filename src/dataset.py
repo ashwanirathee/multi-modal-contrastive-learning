@@ -4,9 +4,9 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 from torchvision import datasets, transforms
+from utils import random_caption_for_label, text_to_ids
 
-
-class MNISTPointCloudDataset(Dataset):
+class MNISTDataset(Dataset):
     """
     Returns (image, point_cloud, label) where:
       - image: [1, 28, 28] (normalized)
@@ -94,7 +94,11 @@ class MNISTPointCloudDataset(Dataset):
 
         # Point cloud from HDF5
         pc = self._load_point_cloud(idx)  # [N, 6]
+        pc = torch.from_numpy(pc)         # float32
 
-        pc = torch.from_numpy(pc)  # float32
+        # --- NEW: random caption for this label ---
+        caption = random_caption_for_label(int(label))
+        text_ids = text_to_ids(caption)               # [L]
+        text_ids = torch.from_numpy(text_ids)         # LongTensor
 
-        return img, pc, int(label)
+        return img, pc, int(label), text_ids

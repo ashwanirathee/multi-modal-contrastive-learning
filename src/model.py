@@ -2,7 +2,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-
+from utils import PAD_ID, VOCAB
 
 class ImageEncoder(nn.Module):
     """CNN-based encoder for MNIST images"""
@@ -29,24 +29,29 @@ class ImageEncoder(nn.Module):
         x = self.fc2(x)
         return F.normalize(x, dim=1)
 
-
 class TextEncoder(nn.Module):
-    """Simple encoder for text representations of digits."""
-    def __init__(self, vocab_size=10, embedding_dim=128):
+    """Tiny sentence encoder for MNIST captions."""
+    def __init__(self, vocab_size, embedding_dim=128):
         super().__init__()
-        self.embedding = nn.Embedding(vocab_size, 64)
+        self.embedding = nn.Embedding(vocab_size, 64, padding_idx=PAD_ID)
         self.fc1 = nn.Linear(64, 128)
         self.fc2 = nn.Linear(128, embedding_dim)
 
     def forward(self, x):
         """
-        x: [B] int labels 0–9, we treat them as word indices.
+        x: [B, L] token ids
         """
-        x = self.embedding(x)       # [B, 64]
-        x = F.relu(self.fc1(x))     # [B, 128]
-        x = self.fc2(x)             # [B, D]
-        return F.normalize(x, dim=1)
+        emb = self.embedding(x)  # [B, L, 64]
 
+        # simple masked average pooling over tokens
+        mask = (x != PAD_ID).float().unsqueeze(-1)   # [B, L, 1]
+        emb_sum = (emb * mask).sum(dim=1)            # [B, 64]
+        lengths = mask.sum(dim=1).clamp(min=1)       # [B, 1]
+        emb_avg = emb_sum / lengths                  # [B, 64]
+
+        h = F.relu(self.fc1(emb_avg))                # [B, 128]
+        h = self.fc2(h)                              # [B, D]
+        return F.normalize(h, dim=1)
 
 class PointCloudEncoder(nn.Module):
     """
@@ -73,7 +78,6 @@ class PointCloudEncoder(nn.Module):
         x = self.fc(x)             # [B, D]
         return F.normalize(x, dim=1)
 
-
 class TriModalContrastiveModel(nn.Module):
     """
     Image–Text–PointCloud contrastive model.
@@ -81,18 +85,18 @@ class TriModalContrastiveModel(nn.Module):
     def __init__(self, embedding_dim=128, temperature=0.07):
         super().__init__()
         self.image_encoder = ImageEncoder(embedding_dim)
-        self.text_encoder = TextEncoder(vocab_size=10, embedding_dim=embedding_dim)
+        self.text_encoder = TextEncoder(
+            vocab_size=len(VOCAB),
+            embedding_dim=embedding_dim,
+        )
         self.pc_encoder = PointCloudEncoder(in_dim=6, embedding_dim=embedding_dim)
         self.temperature = temperature
+        self.logit_scale = nn.Parameter(torch.log(torch.tensor(1.0 / self.temperature)))
 
-    def forward(self, images, labels, point_clouds):
-        """
-        images: [B, 1, 28, 28]
-        labels: [B] int
-        point_clouds: [B, N, 6]
-        """
+
+    def forward(self, images, text_ids, point_clouds):
         z_img = self.image_encoder(images)
-        z_txt = self.text_encoder(labels)
+        z_txt = self.text_encoder(text_ids)
         z_pc  = self.pc_encoder(point_clouds)
         return z_img, z_txt, z_pc
 
@@ -102,7 +106,9 @@ class TriModalContrastiveModel(nn.Module):
         z_a, z_b: [B, D]
         """
         B = z_a.size(0)
-        logits = (z_a @ z_b.T) / self.temperature  # [B, B]
+        logit_scale = self.logit_scale.exp().clamp(max=100.0)
+        logits = (z_a @ z_b.T) * logit_scale
+        # logits = (z_a @ z_b.T) / self.temperature  # [B, B]
         labels = torch.arange(B, device=z_a.device)
 
         loss_ab = F.cross_entropy(logits, labels)
