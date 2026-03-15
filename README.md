@@ -38,7 +38,7 @@ pip install -r requirements.txt
 
 ```bash
 cd src
-python train.py
+python src/mnist/train.py
 ```
 
 This will:
@@ -51,7 +51,7 @@ This will:
 
 ```bash
 cd src
-python visualize_features.py
+python src/mnist/visualize_features.py
 ```
 
 This generates visualizations using:
@@ -68,7 +68,7 @@ Outputs:
 
 ```bash
 cd src
-python visualize_parameters.py
+python src/mnist/visualize_parameters.py
 ```
 
 This generates:
@@ -181,6 +181,11 @@ The project generates multiple types of visualizations:
 - trimesh
 - scipy
 - open3d
+
+## References:
+- CLIP: https://arxiv.org/abs/2103.00020
+- StableRep: Phttps://arxiv.org/pdf/2306.00984
+- SimCLR: https://arxiv.org/pdf/2002.05709
 
 ## License
 
